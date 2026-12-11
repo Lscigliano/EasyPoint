@@ -33,16 +33,16 @@ class LembreteReceiver : BroadcastReceiver() {
         )
 
         val tipo = intent.getStringExtra("tipo") ?: TIPO_INTERVALO
+        // O texto vem pronto de quem agendou: varia com a duração do intervalo
+        // (1h01, 1h15 ou 1h30) e com a jornada do dia no horário de trabalho.
+        val textoAgendado = intent.getStringExtra("texto")?.takeIf { it.isNotBlank() }
         val (titulo, texto) = when (tipo) {
             TIPO_FIM ->
                 "Hora de ir embora! 🏠" to
-                    "Sua jornada de 8h48 está completa. Registre a saída e bom descanso!"
+                    (textoAgendado ?: "Sua jornada está completa. Registre a saída e bom descanso!")
             else ->
                 "Hora de voltar!" to
-                    // O texto vem pronto de quem agendou (varia com a duração
-                    // do intervalo configurada em Ajustes: 1h01 ou 1h30).
-                    (intent.getStringExtra("texto")
-                        ?: "Seu intervalo terminou. Hora de voltar ao trabalho!")
+                    (textoAgendado ?: "Seu intervalo terminou. Hora de voltar ao trabalho!")
         }
 
         val abrirApp = PendingIntent.getActivity(
@@ -111,8 +111,8 @@ fun cancelarLembreteIntervalo(context: Context) {
 }
 
 /** Agenda o aviso de fim da jornada ("hora de ir embora") para a previsão calculada. */
-fun agendarLembreteFim(context: Context, quando: Long) {
-    agendar(context, quando, pendenteDoLembrete(context, TIPO_FIM, ID_ALARME_FIM))
+fun agendarLembreteFim(context: Context, quando: Long, texto: String) {
+    agendar(context, quando, pendenteDoLembrete(context, TIPO_FIM, ID_ALARME_FIM, texto))
 }
 
 fun cancelarLembreteFim(context: Context) {

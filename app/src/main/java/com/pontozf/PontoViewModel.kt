@@ -5,6 +5,7 @@ import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -30,6 +31,7 @@ private val Context.dataStore by preferencesDataStore(name = "config")
 private val CHAVE_TEMA = intPreferencesKey("tema")
 private val CHAVE_BIOMETRIA = booleanPreferencesKey("biometria")
 private val CHAVE_INTERVALO = intPreferencesKey("intervalo_minutos")
+private val CHAVE_HORARIO = stringPreferencesKey("horario_semanal")
 
 /**
  * Intervalo mínimo legal entre a saída para descanso e o retorno: 1 hora e
@@ -40,7 +42,17 @@ const val INTERVALO_MINIMO_MS = 61 * 60 * 1000L
 
 /** Durações de intervalo configuráveis em Ajustes (em minutos). */
 const val INTERVALO_1H_MIN = 61
+const val INTERVALO_1H15_MIN = 75
 const val INTERVALO_1H30_MIN = 90
+
+/**
+ * Intervalo de quem nunca escolheu em Ajustes: 1h15, o almoço do horário
+ * padrão (12:00–13:15). Quem já escolheu uma opção mantém a sua.
+ */
+const val INTERVALO_PADRAO_MIN = INTERVALO_1H15_MIN
+
+/** Rótulo curto da duração do intervalo: 75 → "1h15", 90 → "1h30". */
+fun rotuloIntervalo(minutos: Int): String = "%dh%02d".format(minutos / 60, minutos % 60)
 
 /** Bloqueio de toque duplo acidental no botão. */
 const val BLOQUEIO_TOQUE_DUPLO_MS = 60 * 1000L
@@ -149,10 +161,40 @@ class PontoViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Duração do intervalo configurada em Ajustes: 61 (padrão) ou 90 minutos. */
+    /** Duração do intervalo configurada em Ajustes: 61, 75 (padrão) ou 90 minutos. */
     val intervaloMinutos: StateFlow<Int> = dataStore.data
-        .map { prefs -> prefs[CHAVE_INTERVALO] ?: INTERVALO_1H_MIN }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, INTERVALO_1H_MIN)
+        .map { prefs -> prefs[CHAVE_INTERVALO] ?: INTERVALO_PADRAO_MIN }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, INTERVALO_PADRAO_MIN)
+
+    /** Horário de trabalho da semana: o personalizado em Ajustes ou o padrão. */
+    val horario: StateFlow<HorarioSemanal> = dataStore.data
+        .map { prefs -> prefs[CHAVE_HORARIO]?.let { HorarioSemanal.decodificar(it) } ?: HorarioSemanal.PADRAO }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, HorarioSemanal.PADRAO)
+
+    /** O usuário personalizou o horário (Ajustes mostra "Restaurar padrão"). */
+    val horarioPersonalizado: StateFlow<Boolean> = dataStore.data
+        .map { prefs -> prefs[CHAVE_HORARIO]?.let { HorarioSemanal.decodificar(it) } != null }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    /**
+     * Salva o horário da semana e realinha o aviso de fim da jornada de hoje.
+     * Se ficar igual ao padrão, apaga a personalização: o usuário volta a
+     * seguir o padrão, inclusive quando ele mudar numa versão nova.
+     */
+    fun definirHorario(novo: HorarioSemanal) {
+        viewModelScope.launch {
+            dataStore.edit { prefs ->
+                if (novo == HorarioSemanal.PADRAO) {
+                    prefs.remove(CHAVE_HORARIO)
+                } else {
+                    prefs[CHAVE_HORARIO] = novo.codificar()
+                }
+            }
+            reagendarLembreteFim(pontosDeHoje(), System.currentTimeMillis(), semana = novo)
+        }
+    }
+
+    fun restaurarHorarioPadrao() = definirHorario(HorarioSemanal.PADRAO)
 
     /**
      * Troca a duração do intervalo e realinha os lembretes de hoje na hora:
@@ -193,8 +235,8 @@ class PontoViewModel(app: Application) : AndroidViewModel(app) {
      * Regras (bloqueios, sem exceção pelo botão):
      * - Menos de 1 minuto desde o último ponto: toque duplo acidental.
      * - Retorno de intervalo com menos de 1h01 de descanso: bloqueado.
-     *   O bloqueio de 1h01 vale mesmo para quem configurou intervalo de 1h30
-     *   — quem faz 1h30 pode voltar antes, mas nunca antes de 1h01.
+     *   O bloqueio de 1h01 vale mesmo para quem configurou intervalo de 1h15
+     *   ou 1h30 — pode voltar antes, mas nunca antes de 1h01.
      * - Mais de 4 pontos no dia: bloqueado. Bater de novo depois da saída
      *   reabria a previsão da jornada como se fosse uma nova entrada,
      *   esticando a linha do tempo. Saída batida depois do horário previsto
@@ -262,8 +304,8 @@ class PontoViewModel(app: Application) : AndroidViewModel(app) {
         val horaRetorno = Instant.ofEpochMilli(saidaIntervalo + minutos * 60_000L)
             .atZone(ZoneId.systemDefault())
             .format(DateTimeFormatter.ofPattern("HH:mm"))
-        return if (minutos >= INTERVALO_1H30_MIN) {
-            "Seu intervalo de 1h30 está acabando. Retorno previsto às $horaRetorno."
+        return if (minutos > INTERVALO_1H_MIN) {
+            "Seu intervalo de ${rotuloIntervalo(minutos)} está acabando. Retorno previsto às $horaRetorno."
         } else {
             "Seu intervalo completou 1 hora. Retorno liberado a partir das $horaRetorno."
         }
@@ -295,12 +337,24 @@ class PontoViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * Mantém o aviso "hora de ir embora" alinhado à previsão de fim da jornada:
-     * agenda quando há previsão futura, cancela quando a jornada foi concluída.
+     * agenda quando há previsão futura, cancela quando a jornada foi concluída
+     * (ou hoje é folga no horário de trabalho).
      */
-    private fun reagendarLembreteFim(pontosDoDia: List<Ponto>, agora: Long, intervaloMin: Int) {
-        val fimPrevisto = previsaoFimDaJornada(pontosDoDia, intervaloMin * 60_000L)
-        if (fimPrevisto != null && fimPrevisto > agora) {
-            agendarLembreteFim(getApplication(), fimPrevisto)
+    private fun reagendarLembreteFim(
+        pontosDoDia: List<Ponto>,
+        agora: Long,
+        intervaloMin: Int = intervaloMinutos.value,
+        semana: HorarioSemanal = horario.value
+    ) {
+        val horarioHoje = semana.doDia(LocalDate.now())
+        val fimPrevisto = previsaoFimDaJornada(pontosDoDia, intervaloMin * 60_000L, horarioHoje)
+        if (horarioHoje != null && fimPrevisto != null && fimPrevisto > agora) {
+            agendarLembreteFim(
+                getApplication(),
+                quando = fimPrevisto,
+                texto = "Sua jornada de ${rotuloDuracao(horarioHoje.jornadaMs)} está completa. " +
+                    "Registre a saída e bom descanso!"
+            )
         } else {
             cancelarLembreteFim(getApplication())
         }
