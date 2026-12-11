@@ -5,11 +5,13 @@ import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.pontozf.data.Ponto
 import com.pontozf.data.PontoDatabase
+import com.pontozf.ui.TOLERANCIA_SAIDA_MS
 import com.pontozf.ui.previsaoFimDaJornada
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -30,6 +32,7 @@ private val Context.dataStore by preferencesDataStore(name = "config")
 private val CHAVE_TEMA = intPreferencesKey("tema")
 private val CHAVE_BIOMETRIA = booleanPreferencesKey("biometria")
 private val CHAVE_INTERVALO = intPreferencesKey("intervalo_minutos")
+private val CHAVE_HORARIO = stringPreferencesKey("horario_semanal")
 
 /**
  * Intervalo mínimo legal entre a saída para descanso e o retorno: 1 hora e
@@ -40,7 +43,17 @@ const val INTERVALO_MINIMO_MS = 61 * 60 * 1000L
 
 /** Durações de intervalo configuráveis em Ajustes (em minutos). */
 const val INTERVALO_1H_MIN = 61
+const val INTERVALO_1H15_MIN = 75
 const val INTERVALO_1H30_MIN = 90
+
+/**
+ * Intervalo de quem nunca escolheu em Ajustes: 1h15, o almoço do horário
+ * padrão (12:00–13:15). Quem já escolheu uma opção mantém a sua.
+ */
+const val INTERVALO_PADRAO_MIN = INTERVALO_1H15_MIN
+
+/** Rótulo curto da duração do intervalo: 75 → "1h15", 90 → "1h30". */
+fun rotuloIntervalo(minutos: Int): String = "%dh%02d".format(minutos / 60, minutos % 60)
 
 /** Bloqueio de toque duplo acidental no botão. */
 const val BLOQUEIO_TOQUE_DUPLO_MS = 60 * 1000L
@@ -149,10 +162,40 @@ class PontoViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Duração do intervalo configurada em Ajustes: 61 (padrão) ou 90 minutos. */
+    /** Duração do intervalo configurada em Ajustes: 61, 75 (padrão) ou 90 minutos. */
     val intervaloMinutos: StateFlow<Int> = dataStore.data
-        .map { prefs -> prefs[CHAVE_INTERVALO] ?: INTERVALO_1H_MIN }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, INTERVALO_1H_MIN)
+        .map { prefs -> prefs[CHAVE_INTERVALO] ?: INTERVALO_PADRAO_MIN }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, INTERVALO_PADRAO_MIN)
+
+    /** Horário de trabalho da semana: o personalizado em Ajustes ou o padrão. */
+    val horario: StateFlow<HorarioSemanal> = dataStore.data
+        .map { prefs -> prefs[CHAVE_HORARIO]?.let { HorarioSemanal.decodificar(it) } ?: HorarioSemanal.PADRAO }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, HorarioSemanal.PADRAO)
+
+    /** O usuário personalizou o horário (Ajustes mostra "Restaurar padrão"). */
+    val horarioPersonalizado: StateFlow<Boolean> = dataStore.data
+        .map { prefs -> prefs[CHAVE_HORARIO]?.let { HorarioSemanal.decodificar(it) } != null }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    /**
+     * Salva o horário da semana e realinha o aviso de fim da jornada de hoje.
+     * Se ficar igual ao padrão, apaga a personalização: o usuário volta a
+     * seguir o padrão, inclusive quando ele mudar numa versão nova.
+     */
+    fun definirHorario(novo: HorarioSemanal) {
+        viewModelScope.launch {
+            dataStore.edit { prefs ->
+                if (novo == HorarioSemanal.PADRAO) {
+                    prefs.remove(CHAVE_HORARIO)
+                } else {
+                    prefs[CHAVE_HORARIO] = novo.codificar()
+                }
+            }
+            reagendarLembreteFim(pontosDeHoje(), System.currentTimeMillis(), semana = novo)
+        }
+    }
+
+    fun restaurarHorarioPadrao() = definirHorario(HorarioSemanal.PADRAO)
 
     /**
      * Troca a duração do intervalo e realinha os lembretes de hoje na hora:
@@ -165,24 +208,7 @@ class PontoViewModel(app: Application) : AndroidViewModel(app) {
 
             val agora = System.currentTimeMillis()
             val pontosHoje = pontosDeHoje()
-
-            // Está no intervalo do almoço agora (2º ponto foi o último):
-            // reagenda o lembrete para a nova duração. Se o novo horário já
-            // passou, só cancela — sem notificação atrasada do nada.
-            if (pontosHoje.size == 2) {
-                val saida = pontosHoje.last().timestamp
-                val quando = saida + minutos * 60_000L - 60_000L
-                if (quando > agora) {
-                    agendarLembreteIntervalo(
-                        getApplication(),
-                        quando = quando,
-                        texto = textoLembreteIntervalo(minutos, saida)
-                    )
-                } else {
-                    cancelarLembreteIntervalo(getApplication())
-                }
-            }
-
+            reagendarLembreteIntervalo(pontosHoje, agora, minutos)
             reagendarLembreteFim(pontosHoje, agora, minutos)
         }
     }
@@ -193,8 +219,8 @@ class PontoViewModel(app: Application) : AndroidViewModel(app) {
      * Regras (bloqueios, sem exceção pelo botão):
      * - Menos de 1 minuto desde o último ponto: toque duplo acidental.
      * - Retorno de intervalo com menos de 1h01 de descanso: bloqueado.
-     *   O bloqueio de 1h01 vale mesmo para quem configurou intervalo de 1h30
-     *   — quem faz 1h30 pode voltar antes, mas nunca antes de 1h01.
+     *   O bloqueio de 1h01 vale mesmo para quem configurou intervalo de 1h15
+     *   ou 1h30 — pode voltar antes, mas nunca antes de 1h01.
      * - Mais de 4 pontos no dia: bloqueado. Bater de novo depois da saída
      *   reabria a previsão da jornada como se fosse uma nova entrada,
      *   esticando a linha do tempo. Saída batida depois do horário previsto
@@ -230,20 +256,9 @@ class PontoViewModel(app: Application) : AndroidViewModel(app) {
 
             dao.inserir(Ponto(timestamp = agora))
 
-            // Saída para o intervalo (2º ponto do dia): lembra de voltar
-            // 1 minuto antes do fim do intervalo configurado.
-            if (pontosHoje.size + 1 == 2) {
-                val minutos = intervaloMinutos.value
-                agendarLembreteIntervalo(
-                    getApplication(),
-                    quando = agora + minutos * 60_000L - 60_000L,
-                    texto = textoLembreteIntervalo(minutos, saidaIntervalo = agora)
-                )
-            } else {
-                cancelarLembreteIntervalo(getApplication())
-            }
-
-            reagendarLembreteFim(pontosHoje + Ponto(timestamp = agora), agora, intervaloMinutos.value)
+            val pontosComNovo = pontosHoje + Ponto(timestamp = agora)
+            reagendarLembreteIntervalo(pontosComNovo, agora)
+            reagendarLembreteFim(pontosComNovo, agora, intervaloMinutos.value)
 
             aoResultado(ResultadoRegistro.Sucesso)
         }
@@ -262,8 +277,8 @@ class PontoViewModel(app: Application) : AndroidViewModel(app) {
         val horaRetorno = Instant.ofEpochMilli(saidaIntervalo + minutos * 60_000L)
             .atZone(ZoneId.systemDefault())
             .format(DateTimeFormatter.ofPattern("HH:mm"))
-        return if (minutos >= INTERVALO_1H30_MIN) {
-            "Seu intervalo de 1h30 está acabando. Retorno previsto às $horaRetorno."
+        return if (minutos > INTERVALO_1H_MIN) {
+            "Seu intervalo de ${rotuloIntervalo(minutos)} está acabando. Retorno previsto às $horaRetorno."
         } else {
             "Seu intervalo completou 1 hora. Retorno liberado a partir das $horaRetorno."
         }
@@ -282,27 +297,82 @@ class PontoViewModel(app: Application) : AndroidViewModel(app) {
             dao.excluirEntre(inicio, fim)
             horarios.sorted().forEach { dao.inserir(Ponto(timestamp = it)) }
 
-            // Ajustou o dia de hoje: realinha o aviso de fim da jornada.
+            // Ajustou o dia de hoje: realinha os avisos. Ex.: lançou a saída
+            // para o almoço esquecida (agenda o "Hora de voltar!") ou apagou um
+            // 2º ponto batido por engano (cancela o lembrete que ficou).
             if (data == LocalDate.now(zona)) {
-                reagendarLembreteFim(
-                    horarios.sorted().map { Ponto(timestamp = it) },
-                    System.currentTimeMillis(),
-                    intervaloMinutos.value
-                )
+                val pontosDoDia = horarios.sorted().map { Ponto(timestamp = it) }
+                val agora = System.currentTimeMillis()
+                reagendarLembreteIntervalo(pontosDoDia, agora)
+                reagendarLembreteFim(pontosDoDia, agora, intervaloMinutos.value)
             }
         }
     }
 
     /**
-     * Mantém o aviso "hora de ir embora" alinhado à previsão de fim da jornada:
-     * agenda quando há previsão futura, cancela quando a jornada foi concluída.
+     * Mantém o "Hora de voltar!" alinhado aos pontos de hoje: com a saída para
+     * o almoço como último ponto (2º do dia), agenda para 1 minuto antes do fim
+     * do intervalo configurado; nos outros casos, cancela. Se esse horário já
+     * passou, só cancela — sem notificação atrasada do nada.
      */
-    private fun reagendarLembreteFim(pontosDoDia: List<Ponto>, agora: Long, intervaloMin: Int) {
-        val fimPrevisto = previsaoFimDaJornada(pontosDoDia, intervaloMin * 60_000L)
-        if (fimPrevisto != null && fimPrevisto > agora) {
-            agendarLembreteFim(getApplication(), fimPrevisto)
+    private fun reagendarLembreteIntervalo(
+        pontosDoDia: List<Ponto>,
+        agora: Long,
+        minutos: Int = intervaloMinutos.value
+    ) {
+        if (pontosDoDia.size == 2) {
+            val saida = pontosDoDia.maxOf { it.timestamp }
+            val quando = saida + minutos * 60_000L - 60_000L
+            if (quando > agora) {
+                agendarLembreteIntervalo(
+                    getApplication(),
+                    quando = quando,
+                    texto = textoLembreteIntervalo(minutos, saida)
+                )
+                return
+            }
+        }
+        cancelarLembreteIntervalo(getApplication())
+    }
+
+    /**
+     * Mantém os avisos de saída alinhados à previsão de fim da jornada: o
+     * "já pode sair" (10 min antes do fim, pela tolerância de saída) e o "hora
+     * de ir embora" (no fim). Agenda quando há previsão futura, cancela quando
+     * a jornada foi concluída (ou hoje é folga no horário de trabalho).
+     */
+    private fun reagendarLembreteFim(
+        pontosDoDia: List<Ponto>,
+        agora: Long,
+        intervaloMin: Int = intervaloMinutos.value,
+        semana: HorarioSemanal = horario.value
+    ) {
+        val horarioHoje = semana.doDia(LocalDate.now())
+        val fimPrevisto = previsaoFimDaJornada(pontosDoDia, intervaloMin * 60_000L, horarioHoje, agora)
+        if (horarioHoje != null && fimPrevisto != null && fimPrevisto > agora) {
+            val jornada = rotuloDuracao(horarioHoje.jornadaMs)
+            agendarLembreteFim(
+                getApplication(),
+                quando = fimPrevisto,
+                texto = "Sua jornada de $jornada está completa. Registre a saída e bom descanso!"
+            )
+
+            // A partir daqui, bater a saída já conta como jornada completa.
+            val saidaLiberada = fimPrevisto - TOLERANCIA_SAIDA_MS
+            if (saidaLiberada > agora) {
+                agendarLembreteTolerancia(
+                    getApplication(),
+                    quando = saidaLiberada,
+                    texto = "Faltam ${TOLERANCIA_SAIDA_MS / 60_000} min para completar sua jornada de " +
+                        "$jornada. Com a tolerância de saída, registrando a saída agora a jornada " +
+                        "já conta como completa."
+                )
+            } else {
+                cancelarLembreteTolerancia(getApplication())
+            }
         } else {
             cancelarLembreteFim(getApplication())
+            cancelarLembreteTolerancia(getApplication())
         }
     }
 }

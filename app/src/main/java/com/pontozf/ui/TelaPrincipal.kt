@@ -64,6 +64,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.pontozf.BuildConfig
+import com.pontozf.HorarioSemanal
+import com.pontozf.MAXIMO_PONTOS_DIA
 import com.pontozf.PontoViewModel
 import com.pontozf.ResultadoRegistro
 import com.pontozf.data.Ponto
@@ -88,6 +90,8 @@ fun TelaPrincipal(
     val tema by viewModel.tema.collectAsStateWithLifecycle()
     val biometriaAtiva by viewModel.biometria.collectAsStateWithLifecycle()
     val intervaloMinutos by viewModel.intervaloMinutos.collectAsStateWithLifecycle()
+    val horario by viewModel.horario.collectAsStateWithLifecycle()
+    val horarioPersonalizado by viewModel.horarioPersonalizado.collectAsStateWithLifecycle()
     val atualizacao by viewModel.atualizacao.collectAsStateWithLifecycle()
     val contexto = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
@@ -130,7 +134,7 @@ fun TelaPrincipal(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
-                title = { Text("Easy Point", fontWeight = FontWeight.Bold) },
+                title = { Text("Zé Point", fontWeight = FontWeight.Bold) },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.primary,
                     titleContentColor = MaterialTheme.colorScheme.onPrimary
@@ -165,11 +169,13 @@ fun TelaPrincipal(
                 pontos = pontos,
                 biometriaAtiva = biometriaAtiva,
                 intervaloMinutos = intervaloMinutos,
+                horario = horario,
                 aoRegistrar = { registrarComConfirmacao() },
                 modifier = Modifier.padding(padding)
             )
             Aba.HISTORICO -> ConteudoHistorico(
                 pontos = pontos,
+                metaSemanalMs = horario.metaSemanalMs,
                 modifier = Modifier.padding(padding)
             )
             Aba.AJUSTES -> ConteudoAjustes(
@@ -179,6 +185,10 @@ fun TelaPrincipal(
                 aoDefinirBiometria = viewModel::definirBiometria,
                 intervaloMinutos = intervaloMinutos,
                 aoDefinirIntervalo = viewModel::definirIntervalo,
+                horario = horario,
+                horarioPersonalizado = horarioPersonalizado,
+                aoDefinirHorario = viewModel::definirHorario,
+                aoRestaurarHorario = viewModel::restaurarHorarioPadrao,
                 pontos = pontos,
                 aoAjustarDia = { data, horarios ->
                     viewModel.ajustarDia(data, horarios)
@@ -200,7 +210,7 @@ fun TelaPrincipal(
             },
             text = {
                 Text(
-                    "A versão ${nova.versao} do Easy Point está disponível " +
+                    "A versão ${nova.versao} do Zé Point está disponível " +
                         "(você usa a ${BuildConfig.VERSION_NAME}). " +
                         (if (nova.obrigatoria) {
                             "A sua versão tem um problema importante já corrigido — " +
@@ -260,13 +270,18 @@ private fun ConteudoHoje(
     pontos: List<Ponto>,
     biometriaAtiva: Boolean,
     intervaloMinutos: Int,
+    horario: HorarioSemanal,
     aoRegistrar: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val hoje = LocalDate.now()
+    val horarioHoje = horario.doDia(hoje)
+    // Jornada de hoje pelo horário de trabalho; na folga é 0 (tudo vira hora extra).
+    val jornadaMs = horarioHoje?.jornadaMs ?: 0L
     val pontosHoje = pontos.filter { it.timestamp.paraDataLocal() == hoje }.sortedBy { it.timestamp }
 
-    // Atualiza os cartões de resumo a cada 30s enquanto há turno aberto.
+    // Atualiza os cartões de resumo e as previsões a cada 30s (turno em
+    // aberto e intervalo que passou do configurado mudam com o relógio).
     var agora by remember { mutableStateOf(System.currentTimeMillis()) }
     LaunchedEffect(pontosHoje.size) {
         while (true) {
@@ -276,9 +291,11 @@ private fun ConteudoHoje(
     }
 
     val trabalhado = trabalhadoComAndamento(pontosHoje, agora)
-    val restanteMs = (JORNADA_MS - trabalhado.toMillis()).coerceAtLeast(0)
-    val horaExtraMs = (trabalhado.toMillis() - JORNADA_MS).coerceAtLeast(0)
-    val fimPrevisto = previsaoFimDaJornada(pontosHoje, intervaloMinutos * 60_000L)
+    // Saída batida dentro da tolerância de 10 min: dia fechado, nada restante.
+    val concluida = pontosHoje.size % 2 == 0 && jornadaCumprida(trabalhado.toMillis(), jornadaMs)
+    val restanteMs = if (concluida) 0L else (jornadaMs - trabalhado.toMillis()).coerceAtLeast(0)
+    val horaExtraMs = (trabalhado.toMillis() - jornadaMs).coerceAtLeast(0)
+    val fimPrevisto = previsaoFimDaJornada(pontosHoje, intervaloMinutos * 60_000L, horarioHoje, agora)
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -289,7 +306,7 @@ private fun ConteudoHoje(
 
         item {
             Spacer(Modifier.height(12.dp))
-            ChipEstado(pontosHoje = pontosHoje, trabalhado = trabalhado)
+            ChipEstado(pontosHoje = pontosHoje, trabalhado = trabalhado, jornadaMs = jornadaMs, folga = horarioHoje == null)
         }
 
         item {
@@ -379,7 +396,7 @@ private fun ConteudoHoje(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                 ) {
                     Box(Modifier.padding(horizontal = 8.dp, vertical = 12.dp)) {
-                        LinhaDoTempoDia(itens = montarLinhaDoTempo(pontosHoje, intervaloMinutos * 60_000L))
+                        LinhaDoTempoDia(itens = montarLinhaDoTempo(pontosHoje, intervaloMinutos * 60_000L, horarioHoje, agora))
                     }
                 }
             }
@@ -389,15 +406,26 @@ private fun ConteudoHoje(
 
 /** Situação atual do dia, com cor semântica: verde trabalhando, âmbar em intervalo. */
 @Composable
-private fun ChipEstado(pontosHoje: List<Ponto>, trabalhado: java.time.Duration) {
+private fun ChipEstado(
+    pontosHoje: List<Ponto>,
+    trabalhado: java.time.Duration,
+    jornadaMs: Long,
+    folga: Boolean
+) {
     val ultimo = pontosHoje.lastOrNull()
     val (texto, cor) = when {
+        ultimo == null && folga ->
+            "Hoje é folga" to MaterialTheme.colorScheme.onBackground.copy(alpha = 0.5f)
         ultimo == null ->
             "Nenhum registro hoje" to MaterialTheme.colorScheme.onBackground.copy(alpha = 0.5f)
         pontosHoje.size % 2 == 1 ->
             "Trabalhando desde ${ultimo.timestamp.paraHora()}" to MaterialTheme.colorScheme.tertiary
-        trabalhado.toMillis() >= JORNADA_MS ->
+        jornadaCumprida(trabalhado.toMillis(), jornadaMs) ->
             "Jornada concluída" to MaterialTheme.colorScheme.primary
+        // Saída antes de completar a jornada: o dia está fechado, não é intervalo.
+        pontosHoje.size >= MAXIMO_PONTOS_DIA ->
+            "Dia encerrado às ${ultimo.timestamp.paraHora()}" to
+                MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f)
         else ->
             "Em intervalo desde ${ultimo.timestamp.paraHora()}" to Color(0xFFE08700)
     }

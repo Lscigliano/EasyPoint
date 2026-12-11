@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Work
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -65,17 +66,24 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pontozf.ARQUIVO_HISTORICO_ERROS
 import com.pontozf.BuildConfig
+import com.pontozf.HorarioDia
+import com.pontozf.HorarioSemanal
+import com.pontozf.INTERVALO_1H15_MIN
 import com.pontozf.INTERVALO_1H30_MIN
 import com.pontozf.INTERVALO_1H_MIN
 import com.pontozf.Tema
 import com.pontozf.data.Ponto
+import com.pontozf.rotuloDuracao
+import com.pontozf.rotuloIntervalo
 import java.io.File
+import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
+import java.time.format.TextStyle
 
 private val RotulosPeriodos =
     listOf("Entrada", "Saída almoço", "Retorno almoço", "Saída trabalho")
@@ -91,6 +99,10 @@ fun ConteudoAjustes(
     aoDefinirBiometria: (Boolean) -> Unit,
     intervaloMinutos: Int,
     aoDefinirIntervalo: (Int) -> Unit,
+    horario: HorarioSemanal,
+    horarioPersonalizado: Boolean,
+    aoDefinirHorario: (HorarioSemanal) -> Unit,
+    aoRestaurarHorario: () -> Unit,
     pontos: List<Ponto>,
     aoAjustarDia: (LocalDate, List<Long>) -> Unit,
     modifier: Modifier = Modifier
@@ -101,6 +113,14 @@ fun ConteudoAjustes(
     var erroAjuste by remember { mutableStateOf<String?>(null) }
     var mostrarErros by remember { mutableStateOf(false) }
     val horarios = remember { mutableStateListOf<LocalTime?>(null, null, null, null) }
+
+    // Edição do horário de trabalho de um dia da semana.
+    var diaEditando by remember { mutableStateOf<DayOfWeek?>(null) }
+    var diaTrabalhado by remember { mutableStateOf(true) }
+    var indiceHorarioEditando by remember { mutableStateOf<Int?>(null) }
+    var erroHorario by remember { mutableStateOf<String?>(null) }
+    var confirmarRestaurar by remember { mutableStateOf(false) }
+    val horariosDia = remember { mutableStateListOf<LocalTime>() }
 
     Column(
         modifier = modifier
@@ -152,6 +172,54 @@ fun ConteudoAjustes(
                         .padding(horizontal = 16.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    IconeTonal(Icons.Default.Work)
+                    Spacer(Modifier.width(16.dp))
+                    Column {
+                        Text("Horário de trabalho", fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "${rotuloDuracao(horario.metaSemanalMs)} por semana • toque num dia para alterar",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                        )
+                    }
+                }
+                DayOfWeek.values().forEach { dia ->
+                    LinhaDiaSemana(
+                        dia = dia,
+                        horarioDia = horario.doDia(dia),
+                        aoClicar = {
+                            val atual = horario.doDia(dia)
+                            val base = atual ?: HorarioSemanal.PADRAO.doDia(dia) ?: HorarioSemanal.DIA_PADRAO
+                            horariosDia.clear()
+                            horariosDia.addAll(base.horarios)
+                            diaTrabalhado = atual != null
+                            erroHorario = null
+                            diaEditando = dia
+                        }
+                    )
+                }
+                if (horarioPersonalizado) {
+                    TextButton(
+                        onClick = { confirmarRestaurar = true },
+                        modifier = Modifier.padding(horizontal = 8.dp)
+                    ) { Text("Restaurar padrão") }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        ) {
+            Column(Modifier.padding(vertical = 4.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     IconeTonal(Icons.Default.Restaurant)
                     Spacer(Modifier.width(16.dp))
                     Column {
@@ -166,8 +234,15 @@ fun ConteudoAjustes(
                 OpcaoIntervalo(
                     rotulo = "1 hora",
                     descricao = "Retorno liberado a partir de 1h01 de intervalo",
-                    selecionado = intervaloMinutos != INTERVALO_1H30_MIN,
+                    selecionado = intervaloMinutos != INTERVALO_1H15_MIN &&
+                        intervaloMinutos != INTERVALO_1H30_MIN,
                     aoSelecionar = { aoDefinirIntervalo(INTERVALO_1H_MIN) }
+                )
+                OpcaoIntervalo(
+                    rotulo = "1 hora e 15 minutos",
+                    descricao = "Pode voltar antes se quiser, nunca antes de 1h01",
+                    selecionado = intervaloMinutos == INTERVALO_1H15_MIN,
+                    aoSelecionar = { aoDefinirIntervalo(INTERVALO_1H15_MIN) }
                 )
                 OpcaoIntervalo(
                     rotulo = "1 hora e 30 minutos",
@@ -248,22 +323,23 @@ fun ConteudoAjustes(
             Column(Modifier.padding(vertical = 4.dp)) {
                 LinhaSobre(
                     icone = Icons.Default.Info,
-                    titulo = "Easy Point",
+                    titulo = "Zé Point",
                     detalhe = "Versão ${BuildConfig.VERSION_NAME} (release v${BuildConfig.VERSION_NAME})"
                 )
                 LinhaSobre(
                     icone = Icons.Default.Person,
-                    titulo = "Desenvolvedor",
-                    detalhe = "Leonardo Scigliano"
+                    titulo = "Desenvolvedores",
+                    detalhe = "Leonardo Scigliano e Eduardo Balistieri"
                 )
                 LinhaSobre(
                     icone = Icons.Default.Schedule,
                     titulo = "Jornada configurada",
-                    detalhe = if (intervaloMinutos == INTERVALO_1H30_MIN) {
-                        "8h48 por dia • intervalo de 1h30 (mínimo de 1h01)"
-                    } else {
-                        "8h48 por dia • intervalo mínimo de 1h01"
-                    }
+                    detalhe = "${rotuloDuracao(horario.metaSemanalMs)} por semana • " +
+                        (if (intervaloMinutos > INTERVALO_1H_MIN) {
+                            "intervalo de ${rotuloIntervalo(intervaloMinutos)} (mínimo de 1h01)"
+                        } else {
+                            "intervalo mínimo de 1h01"
+                        }) + "\nTolerância de 10 min na saída"
                 )
                 LinhaSobre(
                     icone = Icons.Default.Code,
@@ -433,7 +509,7 @@ fun ConteudoAjustes(
                     TextButton(onClick = {
                         val intent = Intent(Intent.ACTION_SEND).apply {
                             type = "text/plain"
-                            putExtra(Intent.EXTRA_SUBJECT, "Easy Point — histórico de erros")
+                            putExtra(Intent.EXTRA_SUBJECT, "Zé Point — histórico de erros")
                             putExtra(Intent.EXTRA_TEXT, textoErros)
                         }
                         contextoErros.startActivity(
@@ -450,27 +526,193 @@ fun ConteudoAjustes(
 
     indiceEditando?.let { i ->
         key(i) {
-            val estadoHora = rememberTimePickerState(
-                initialHour = horarios[i]?.hour ?: 8,
-                initialMinute = horarios[i]?.minute ?: 0,
-                is24Hour = true
-            )
-            AlertDialog(
-                onDismissRequest = { indiceEditando = null },
-                title = { Text(RotulosPeriodos[i]) },
-                text = { TimeInput(state = estadoHora) },
-                confirmButton = {
-                    TextButton(onClick = {
-                        horarios[i] = LocalTime.of(estadoHora.hour, estadoHora.minute)
-                        erroAjuste = null
-                        indiceEditando = null
-                    }) { Text("Definir") }
+            DialogoHora(
+                titulo = RotulosPeriodos[i],
+                // Sem horário batido, sugere o do horário de trabalho daquele dia.
+                inicial = horarios[i]
+                    ?: dataEscolhida?.let { horario.doDia(it) }?.horarios?.get(i)
+                    ?: LocalTime.of(8, 0),
+                aoDefinir = {
+                    horarios[i] = it
+                    erroAjuste = null
+                    indiceEditando = null
                 },
-                dismissButton = {
-                    TextButton(onClick = { indiceEditando = null }) { Text("Cancelar") }
-                }
+                aoCancelar = { indiceEditando = null }
             )
         }
+    }
+
+    diaEditando?.let { dia ->
+        AlertDialog(
+            onDismissRequest = { diaEditando = null },
+            title = { Text(nomeDia(dia)) },
+            text = {
+                Column {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Dia de trabalho", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                        Switch(
+                            checked = diaTrabalhado,
+                            onCheckedChange = {
+                                diaTrabalhado = it
+                                erroHorario = null
+                            }
+                        )
+                    }
+                    if (diaTrabalhado) {
+                        RotulosPeriodos.forEachIndexed { i, rotulo ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { indiceHorarioEditando = i }
+                                    .padding(vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(rotulo, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                                Text(
+                                    horariosDia[i].format(FormatoHoraAjuste),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                        HorarioDia.de(horariosDia.toList())?.takeIf { it.valido }?.let {
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                "Jornada do dia: ${rotuloDuracao(it.jornadaMs)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                            )
+                        }
+                    } else {
+                        Text(
+                            "Folga: sem jornada neste dia. Se bater ponto, as horas contam como hora extra.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                            modifier = Modifier.padding(top = 8.dp)
+                        )
+                    }
+                    erroHorario?.let {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            it,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val novo = if (diaTrabalhado) HorarioDia.de(horariosDia.toList()) else null
+                    if (diaTrabalhado && (novo == null || !novo.valido)) {
+                        erroHorario = "Os horários precisam estar em ordem crescente."
+                    } else {
+                        aoDefinirHorario(horario.comDia(dia, novo))
+                        diaEditando = null
+                    }
+                }) { Text("Salvar") }
+            },
+            dismissButton = {
+                TextButton(onClick = { diaEditando = null }) { Text("Cancelar") }
+            }
+        )
+    }
+
+    indiceHorarioEditando?.let { i ->
+        key("horario-$i") {
+            DialogoHora(
+                titulo = RotulosPeriodos[i],
+                inicial = horariosDia[i],
+                aoDefinir = {
+                    horariosDia[i] = it
+                    erroHorario = null
+                    indiceHorarioEditando = null
+                },
+                aoCancelar = { indiceHorarioEditando = null }
+            )
+        }
+    }
+
+    if (confirmarRestaurar) {
+        AlertDialog(
+            onDismissRequest = { confirmarRestaurar = false },
+            title = { Text("Restaurar horário padrão?") },
+            text = {
+                Text(
+                    "Todos os dias voltam ao horário padrão do app " +
+                        "(${rotuloDuracao(HorarioSemanal.PADRAO.metaSemanalMs)} por semana). " +
+                        "Suas alterações no horário serão descartadas."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    aoRestaurarHorario()
+                    confirmarRestaurar = false
+                }) { Text("Restaurar") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmarRestaurar = false }) { Text("Cancelar") }
+            }
+        )
+    }
+}
+
+/** Digitação de um horário (HH:mm) pelo teclado, em diálogo. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DialogoHora(
+    titulo: String,
+    inicial: LocalTime,
+    aoDefinir: (LocalTime) -> Unit,
+    aoCancelar: () -> Unit
+) {
+    val estadoHora = rememberTimePickerState(
+        initialHour = inicial.hour,
+        initialMinute = inicial.minute,
+        is24Hour = true
+    )
+    AlertDialog(
+        onDismissRequest = aoCancelar,
+        title = { Text(titulo) },
+        text = { TimeInput(state = estadoHora) },
+        confirmButton = {
+            TextButton(onClick = { aoDefinir(LocalTime.of(estadoHora.hour, estadoHora.minute)) }) {
+                Text("Definir")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = aoCancelar) { Text("Cancelar") }
+        }
+    )
+}
+
+private fun nomeDia(dia: DayOfWeek): String =
+    dia.getDisplayName(TextStyle.FULL, LocalePtBr).replaceFirstChar { it.uppercase(LocalePtBr) }
+
+/** Linha de um dia no cartão "Horário de trabalho": horários e jornada, ou folga. */
+@Composable
+private fun LinhaDiaSemana(dia: DayOfWeek, horarioDia: HorarioDia?, aoClicar: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = aoClicar)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(nomeDia(dia), fontWeight = FontWeight.SemiBold)
+            Text(
+                horarioDia?.horarios?.joinToString(" · ") { it.format(FormatoHoraAjuste) } ?: "Folga",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+            )
+        }
+        Text(
+            horarioDia?.let { rotuloDuracao(it.jornadaMs) } ?: "—",
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.primary
+        )
     }
 }
 
