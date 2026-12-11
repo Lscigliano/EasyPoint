@@ -29,6 +29,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.pontozf.HorarioDia
+import com.pontozf.MAXIMO_PONTOS_DIA
 import com.pontozf.data.Ponto
 
 /**
@@ -68,8 +69,8 @@ internal fun trabalhadoComAndamento(pontosHoje: List<Ponto>, agora: Long): java.
 }
 
 /** Horário previsto para o fim da jornada, ou null se concluída/sem registros. */
-internal fun previsaoFimDaJornada(pontosHoje: List<Ponto>, intervaloMs: Long, horario: HorarioDia?): Long? =
-    montarLinhaDoTempo(pontosHoje, intervaloMs, horario)
+internal fun previsaoFimDaJornada(pontosHoje: List<Ponto>, intervaloMs: Long, horario: HorarioDia?, agora: Long): Long? =
+    montarLinhaDoTempo(pontosHoje, intervaloMs, horario, agora)
         .filterIsInstance<ItemLinha.Previsao>()
         .lastOrNull()
         ?.timestamp
@@ -82,8 +83,18 @@ internal fun previsaoFimDaJornada(pontosHoje: List<Ponto>, intervaloMs: Long, ho
  * manhã e a jornada vêm do horário do dia ([horario], configurado em Ajustes)
  * e o intervalo vem da opção "Ajuste de intervalo" ([intervaloMs]: 1h01, 1h15
  * ou 1h30). Na folga ([horario] null) não há previsões: tudo é hora extra.
+ * Com os 4 pontos batidos o dia está encerrado e também não há previsões,
+ * mesmo que a saída tenha sido antes de completar a jornada.
+ *
+ * [agora] serve para o intervalo que passou do configurado: o retorno previsto
+ * vira o horário atual e o fim da jornada anda junto com o relógio.
  */
-internal fun montarLinhaDoTempo(pontosHoje: List<Ponto>, intervaloMs: Long, horario: HorarioDia?): List<ItemLinha> {
+internal fun montarLinhaDoTempo(
+    pontosHoje: List<Ponto>,
+    intervaloMs: Long,
+    horario: HorarioDia?,
+    agora: Long
+): List<ItemLinha> {
     val ordenados = pontosHoje.sortedBy { it.timestamp }
     if (ordenados.isEmpty()) return emptyList()
 
@@ -102,6 +113,11 @@ internal fun montarLinhaDoTempo(pontosHoje: List<Ponto>, intervaloMs: Long, hora
     }
 
     if (horario == null) return itens
+
+    // Dia encerrado (Entrada, Saída almoço, Retorno almoço e Saída batidos):
+    // o 5º ponto é bloqueado, então não há retorno nem fim a prever. Sem isso,
+    // uma saída antecipada virava "intervalo" e disparava os avisos de saída.
+    if (ordenados.size >= MAXIMO_PONTOS_DIA) return itens
 
     val jornadaMs = horario.jornadaMs
     val turnoManhaMs = horario.turnoManhaMs
@@ -132,9 +148,17 @@ internal fun montarLinhaDoTempo(pontosHoje: List<Ponto>, intervaloMs: Long, hora
         // tolerância de saída, assume intervalo; senão, o dia está fechado.
         val restante = jornadaMs - trabalhado
         if (!jornadaCumprida(trabalhado, jornadaMs)) {
-            val retornoPrevisto = ultimo.timestamp + intervaloMs
-            itens += ItemLinha.Trecho("Intervalo de ${formatarHm(intervaloMs)}")
-            itens += ItemLinha.Previsao(retornoPrevisto, "Previsão de retorno do intervalo", entrada = true)
+            // Intervalo passou do configurado: o retorno mais cedo possível é
+            // agora, e o fim previsto anda junto em vez de ficar no passado.
+            val retornoConfigurado = ultimo.timestamp + intervaloMs
+            val estendido = agora > retornoConfigurado
+            val retornoPrevisto = if (estendido) agora else retornoConfigurado
+            itens += ItemLinha.Trecho("Intervalo de ${formatarHm(retornoPrevisto - ultimo.timestamp)}")
+            itens += ItemLinha.Previsao(
+                retornoPrevisto,
+                if (estendido) "Previsão de retorno (se voltar agora)" else "Previsão de retorno do intervalo",
+                entrada = true
+            )
             itens += ItemLinha.Trecho("Turno de ${formatarHm(restante)}")
             itens += ItemLinha.Previsao(retornoPrevisto + restante, "Previsão de fim da jornada", entrada = false)
         }

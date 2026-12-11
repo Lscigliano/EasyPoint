@@ -65,6 +65,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.pontozf.BuildConfig
 import com.pontozf.HorarioSemanal
+import com.pontozf.MAXIMO_PONTOS_DIA
 import com.pontozf.PontoViewModel
 import com.pontozf.ResultadoRegistro
 import com.pontozf.data.Ponto
@@ -279,7 +280,8 @@ private fun ConteudoHoje(
     val jornadaMs = horarioHoje?.jornadaMs ?: 0L
     val pontosHoje = pontos.filter { it.timestamp.paraDataLocal() == hoje }.sortedBy { it.timestamp }
 
-    // Atualiza os cartões de resumo a cada 30s enquanto há turno aberto.
+    // Atualiza os cartões de resumo e as previsões a cada 30s (turno em
+    // aberto e intervalo que passou do configurado mudam com o relógio).
     var agora by remember { mutableStateOf(System.currentTimeMillis()) }
     LaunchedEffect(pontosHoje.size) {
         while (true) {
@@ -293,7 +295,7 @@ private fun ConteudoHoje(
     val concluida = pontosHoje.size % 2 == 0 && jornadaCumprida(trabalhado.toMillis(), jornadaMs)
     val restanteMs = if (concluida) 0L else (jornadaMs - trabalhado.toMillis()).coerceAtLeast(0)
     val horaExtraMs = (trabalhado.toMillis() - jornadaMs).coerceAtLeast(0)
-    val fimPrevisto = previsaoFimDaJornada(pontosHoje, intervaloMinutos * 60_000L, horarioHoje)
+    val fimPrevisto = previsaoFimDaJornada(pontosHoje, intervaloMinutos * 60_000L, horarioHoje, agora)
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -394,7 +396,7 @@ private fun ConteudoHoje(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                 ) {
                     Box(Modifier.padding(horizontal = 8.dp, vertical = 12.dp)) {
-                        LinhaDoTempoDia(itens = montarLinhaDoTempo(pontosHoje, intervaloMinutos * 60_000L, horarioHoje))
+                        LinhaDoTempoDia(itens = montarLinhaDoTempo(pontosHoje, intervaloMinutos * 60_000L, horarioHoje, agora))
                     }
                 }
             }
@@ -420,6 +422,10 @@ private fun ChipEstado(
             "Trabalhando desde ${ultimo.timestamp.paraHora()}" to MaterialTheme.colorScheme.tertiary
         jornadaCumprida(trabalhado.toMillis(), jornadaMs) ->
             "Jornada concluída" to MaterialTheme.colorScheme.primary
+        // Saída antes de completar a jornada: o dia está fechado, não é intervalo.
+        pontosHoje.size >= MAXIMO_PONTOS_DIA ->
+            "Dia encerrado às ${ultimo.timestamp.paraHora()}" to
+                MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f)
         else ->
             "Em intervalo desde ${ultimo.timestamp.paraHora()}" to Color(0xFFE08700)
     }

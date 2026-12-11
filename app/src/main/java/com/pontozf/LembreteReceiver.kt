@@ -12,10 +12,15 @@ import androidx.core.app.NotificationCompat
 private const val CANAL_AVISOS = "avisos"
 private const val TIPO_INTERVALO = "intervalo"
 private const val TIPO_FIM = "fim"
+private const val TIPO_TOLERANCIA = "tolerancia"
 private const val ID_ALARME_INTERVALO = 1
 private const val ID_ALARME_FIM = 2
+private const val ID_ALARME_TOLERANCIA = 3
 
-/** Dispara as notificações agendadas: fim do intervalo e fim da jornada. */
+/**
+ * Dispara as notificações agendadas: fim do intervalo, saída liberada pela
+ * tolerância (10 min antes do fim) e fim da jornada.
+ */
 class LembreteReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -40,6 +45,9 @@ class LembreteReceiver : BroadcastReceiver() {
             TIPO_FIM ->
                 "Hora de ir embora! 🏠" to
                     (textoAgendado ?: "Sua jornada está completa. Registre a saída e bom descanso!")
+            TIPO_TOLERANCIA ->
+                "Já pode sair! ⏱️" to
+                    (textoAgendado ?: "Com a tolerância de saída, registrando agora a jornada já conta como completa.")
             else ->
                 "Hora de voltar!" to
                     (textoAgendado ?: "Seu intervalo terminou. Hora de voltar ao trabalho!")
@@ -63,8 +71,14 @@ class LembreteReceiver : BroadcastReceiver() {
             .setAutoCancel(true)
             .build()
 
+        // "Já pode sair!" e "Hora de ir embora!" usam a mesma notificação: se a
+        // pessoa não saiu na tolerância, o aviso do fim substitui o anterior.
+        val idNotificacao = when (tipo) {
+            TIPO_FIM, TIPO_TOLERANCIA -> ID_ALARME_FIM
+            else -> ID_ALARME_INTERVALO
+        }
         try {
-            gerente.notify(if (tipo == TIPO_FIM) ID_ALARME_FIM else ID_ALARME_INTERVALO, notificacao)
+            gerente.notify(idNotificacao, notificacao)
         } catch (_: SecurityException) {
             // Permissão de notificação negada: nada a fazer.
         }
@@ -118,4 +132,17 @@ fun agendarLembreteFim(context: Context, quando: Long, texto: String) {
 fun cancelarLembreteFim(context: Context) {
     context.getSystemService(AlarmManager::class.java)
         .cancel(pendenteDoLembrete(context, TIPO_FIM, ID_ALARME_FIM))
+}
+
+/**
+ * Agenda o aviso de saída liberada ("já pode sair"): 10 minutos antes do fim
+ * previsto, quando a saída já conta como jornada completa pela tolerância.
+ */
+fun agendarLembreteTolerancia(context: Context, quando: Long, texto: String) {
+    agendar(context, quando, pendenteDoLembrete(context, TIPO_TOLERANCIA, ID_ALARME_TOLERANCIA, texto))
+}
+
+fun cancelarLembreteTolerancia(context: Context) {
+    context.getSystemService(AlarmManager::class.java)
+        .cancel(pendenteDoLembrete(context, TIPO_TOLERANCIA, ID_ALARME_TOLERANCIA))
 }
