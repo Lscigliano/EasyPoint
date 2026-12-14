@@ -20,6 +20,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -231,38 +233,48 @@ class PontoViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun registrar(aoResultado: (ResultadoRegistro) -> Unit) {
         viewModelScope.launch {
-            val agora = System.currentTimeMillis()
-            val pontosHoje = pontosDeHoje()
-            val ultimo = pontosHoje.lastOrNull()
+            // Um registro por vez: entre ler os pontos do dia e gravar o novo, a
+            // gravação espera o banco. Sem a trava, um 2º toque nessa janela lia
+            // a mesma lista e gravava outro ponto, furando o bloqueio de toque
+            // duplo e o limite de 4 pontos. Com ela, o 2º toque espera e já
+            // enxerga o ponto gravado.
+            travaRegistro.withLock {
+                val agora = System.currentTimeMillis()
+                val pontosHoje = pontosDeHoje()
+                val ultimo = pontosHoje.lastOrNull()
 
-            if (pontosHoje.size >= MAXIMO_PONTOS_DIA) {
-                aoResultado(ResultadoRegistro.LimiteDiarioAtingido)
-                return@launch
-            }
-
-            if (ultimo != null && agora - ultimo.timestamp < BLOQUEIO_TOQUE_DUPLO_MS) {
-                aoResultado(ResultadoRegistro.ToqueDuplo)
-                return@launch
-            }
-
-            val ehRetornoDeIntervalo = ultimo != null && pontosHoje.size % 2 == 0
-            if (ehRetornoDeIntervalo) {
-                val liberadoEm = ultimo!!.timestamp + INTERVALO_MINIMO_MS
-                if (agora < liberadoEm) {
-                    aoResultado(ResultadoRegistro.IntervaloCurto(liberadoEm))
-                    return@launch
+                if (pontosHoje.size >= MAXIMO_PONTOS_DIA) {
+                    aoResultado(ResultadoRegistro.LimiteDiarioAtingido)
+                    return@withLock
                 }
+
+                if (ultimo != null && agora - ultimo.timestamp < BLOQUEIO_TOQUE_DUPLO_MS) {
+                    aoResultado(ResultadoRegistro.ToqueDuplo)
+                    return@withLock
+                }
+
+                val ehRetornoDeIntervalo = ultimo != null && pontosHoje.size % 2 == 0
+                if (ehRetornoDeIntervalo) {
+                    val liberadoEm = ultimo!!.timestamp + INTERVALO_MINIMO_MS
+                    if (agora < liberadoEm) {
+                        aoResultado(ResultadoRegistro.IntervaloCurto(liberadoEm))
+                        return@withLock
+                    }
+                }
+
+                dao.inserir(Ponto(timestamp = agora))
+
+                val pontosComNovo = pontosHoje + Ponto(timestamp = agora)
+                reagendarLembreteIntervalo(pontosComNovo, agora)
+                reagendarLembreteFim(pontosComNovo, agora, intervaloMinutos.value)
+
+                aoResultado(ResultadoRegistro.Sucesso)
             }
-
-            dao.inserir(Ponto(timestamp = agora))
-
-            val pontosComNovo = pontosHoje + Ponto(timestamp = agora)
-            reagendarLembreteIntervalo(pontosComNovo, agora)
-            reagendarLembreteFim(pontosComNovo, agora, intervaloMinutos.value)
-
-            aoResultado(ResultadoRegistro.Sucesso)
         }
     }
+
+    /** Garante um registro de ponto por vez (ver [registrar]). */
+    private val travaRegistro = Mutex()
 
     /** Pontos registrados hoje, em ordem. */
     private suspend fun pontosDeHoje(): List<Ponto> {
@@ -310,6 +322,12 @@ class PontoViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
+     * Exclui todos os pontos de um dia (aba Histórico): ex.: ponto batido sem
+     * querer numa folga. Se for hoje, os avisos do dia são cancelados.
+     */
+    fun excluirDia(data: LocalDate) = ajustarDia(data, emptyList())
+
+    /**
      * Mantém o "Hora de voltar!" alinhado aos pontos de hoje: com a saída para
      * o almoço como último ponto (2º do dia), agenda para 1 minuto antes do fim
      * do intervalo configurado; nos outros casos, cancela. Se esse horário já
@@ -329,10 +347,17 @@ class PontoViewModel(app: Application) : AndroidViewModel(app) {
                     quando = quando,
                     texto = textoLembreteIntervalo(minutos, saida)
                 )
-                return
+            } else {
+                // Ainda no almoço depois do horário do lembrete: o aviso que
+                // já apareceu continua valendo, só não agenda outro.
+                cancelarLembreteIntervalo(getApplication())
             }
+            return
         }
+        // Fora do almoço (voltou, ou o ajuste tirou a saída): o aviso não vale
+        // mais, nem o agendado nem o que ficou na barra de notificações.
         cancelarLembreteIntervalo(getApplication())
+        limparAvisoIntervalo(getApplication())
     }
 
     /**
@@ -373,6 +398,12 @@ class PontoViewModel(app: Application) : AndroidViewModel(app) {
         } else {
             cancelarLembreteFim(getApplication())
             cancelarLembreteTolerancia(getApplication())
+            // Dia fechado com a saída batida (jornada concluída, inclusive na
+            // tolerância, ou dia encerrado): o "Já pode sair!"/"Hora de ir
+            // embora!" que ficou na barra não vale mais.
+            if (fimPrevisto == null && pontosDoDia.size % 2 == 0) {
+                limparAvisoSaida(getApplication())
+            }
         }
     }
 }

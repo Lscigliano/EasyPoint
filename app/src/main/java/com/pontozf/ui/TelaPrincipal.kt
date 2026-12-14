@@ -179,7 +179,11 @@ fun TelaPrincipal(
             )
             Aba.HISTORICO -> ConteudoHistorico(
                 pontos = pontos,
-                metaSemanalMs = horario.metaSemanalMs,
+                horario = horario,
+                aoExcluirDia = { data ->
+                    viewModel.excluirDia(data)
+                    escopo.launch { snackbarHostState.showSnackbar("Pontos do dia excluídos.") }
+                },
                 modifier = Modifier.padding(padding)
             )
             Aba.AJUSTES -> ConteudoAjustes(

@@ -146,3 +146,13 @@ fun cancelarLembreteTolerancia(context: Context) {
     context.getSystemService(AlarmManager::class.java)
         .cancel(pendenteDoLembrete(context, TIPO_TOLERANCIA, ID_ALARME_TOLERANCIA))
 }
+
+/** Tira da barra de notificações o "Hora de voltar!" já exibido. */
+fun limparAvisoIntervalo(context: Context) {
+    context.getSystemService(NotificationManager::class.java).cancel(ID_ALARME_INTERVALO)
+}
+
+/** Tira da barra o "Já pode sair!" ou o "Hora de ir embora!" já exibido (os dois usam a mesma notificação). */
+fun limparAvisoSaida(context: Context) {
+    context.getSystemService(NotificationManager::class.java).cancel(ID_ALARME_FIM)
+}

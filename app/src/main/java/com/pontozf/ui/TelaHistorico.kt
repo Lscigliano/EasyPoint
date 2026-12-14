@@ -14,8 +14,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -23,6 +25,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -34,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.pontozf.HorarioSemanal
 import com.pontozf.data.Ponto
 import kotlinx.coroutines.delay
 import java.time.DayOfWeek
@@ -46,6 +50,7 @@ import java.time.temporal.TemporalAdjusters
 private val FormatoDataCurta = DateTimeFormatter.ofPattern("dd/MM/yyyy (EEE)", LocalePtBr)
 private val FormatoMes = DateTimeFormatter.ofPattern("MMMM 'de' yyyy", LocalePtBr)
 private val FormatoDiaMes = DateTimeFormatter.ofPattern("dd/MM", LocalePtBr)
+private val FormatoDataCompleta = DateTimeFormatter.ofPattern("dd/MM/yyyy", LocalePtBr)
 
 /**
  * Monta o texto do mês e abre o menu de compartilhar do Android
@@ -76,11 +81,40 @@ private fun exportarMes(contexto: Context, mes: YearMonth, porDia: Map<LocalDate
 
 /**
  * Lista de todos os pontos agrupados por mês, do mais recente ao mais antigo.
- * Meses sem nenhum registro não aparecem (ex.: férias).
+ * Meses sem nenhum registro não aparecem (ex.: férias). Cada dia pode ser
+ * excluído pela lixeira, com confirmação.
  */
 @Composable
-fun ConteudoHistorico(pontos: List<Ponto>, metaSemanalMs: Long, modifier: Modifier = Modifier) {
+fun ConteudoHistorico(
+    pontos: List<Ponto>,
+    horario: HorarioSemanal,
+    aoExcluirDia: (LocalDate) -> Unit,
+    modifier: Modifier = Modifier
+) {
     val contexto = LocalContext.current
+    var diaParaExcluir by remember { mutableStateOf<LocalDate?>(null) }
+
+    diaParaExcluir?.let { data ->
+        val horarios = pontos
+            .filter { it.timestamp.paraDataLocal() == data }
+            .sortedBy { it.timestamp }
+            .joinToString("  •  ") { it.timestamp.paraHora() }
+        AlertDialog(
+            onDismissRequest = { diaParaExcluir = null },
+            icon = { Icon(Icons.Default.DeleteOutline, null, tint = MaterialTheme.colorScheme.error) },
+            title = { Text("Excluir os pontos de ${data.format(FormatoDataCompleta)}?") },
+            text = { Text("$horarios\n\nTodos os pontos desse dia serão apagados. Não dá para desfazer.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    aoExcluirDia(data)
+                    diaParaExcluir = null
+                }) { Text("Excluir", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { diaParaExcluir = null }) { Text("Cancelar") }
+            }
+        )
+    }
 
     // Atualiza a contagem da semana a cada 30s, para somar o turno em aberto hoje.
     var agora by remember { mutableStateOf(System.currentTimeMillis()) }
@@ -98,8 +132,14 @@ fun ConteudoHistorico(pontos: List<Ponto>, metaSemanalMs: Long, modifier: Modifi
     val diasDaSemana = pontos
         .groupBy { it.timestamp.paraDataLocal() }
         .filterKeys { !it.isBefore(inicioSemana) && !it.isAfter(fimSemana) }
-    val totalDaSemana = diasDaSemana.entries.fold(Duration.ZERO) { acc, (data, doDia) ->
-        acc + (if (data == hoje) trabalhadoComAndamento(doDia, agora) else totalTrabalhado(doDia))
+    val trabalhadoPorDia = diasDaSemana.mapValues { (data, doDia) ->
+        if (data == hoje) trabalhadoComAndamento(doDia, agora) else totalTrabalhado(doDia)
+    }
+    val totalDaSemana = trabalhadoPorDia.values.fold(Duration.ZERO) { acc, dia -> acc + dia }
+    // Hora extra da semana: a soma da de cada dia, com a mesma regra da aba
+    // Hoje (só a partir de 10 min além da jornada do dia; na folga, tudo).
+    val horaExtraDaSemanaMs = trabalhadoPorDia.entries.sumOf { (data, trabalhado) ->
+        horaExtra(trabalhado.toMillis(), horario.doDia(data)?.jornadaMs ?: 0L)
     }
 
     val porMes = pontos
@@ -135,7 +175,8 @@ fun ConteudoHistorico(pontos: List<Ponto>, metaSemanalMs: Long, modifier: Modifi
                 inicio = inicioSemana,
                 fim = fimSemana,
                 total = totalDaSemana,
-                metaMs = metaSemanalMs,
+                metaMs = horario.metaSemanalMs,
+                horaExtraMs = horaExtraDaSemanaMs,
                 diasRegistrados = diasDaSemana.size
             )
         }
@@ -185,7 +226,11 @@ fun ConteudoHistorico(pontos: List<Ponto>, metaSemanalMs: Long, modifier: Modifi
 
             porDia.forEach { (data, pontosDoDia) ->
                 item(key = "dia-$data") {
-                    CartaoDia(data = data, pontosDoDia = pontosDoDia.sortedBy { it.timestamp })
+                    CartaoDia(
+                        data = data,
+                        pontosDoDia = pontosDoDia.sortedBy { it.timestamp },
+                        aoExcluir = { diaParaExcluir = data }
+                    )
                 }
             }
         }
@@ -194,19 +239,26 @@ fun ConteudoHistorico(pontos: List<Ponto>, metaSemanalMs: Long, modifier: Modifi
 
 /**
  * Horas trabalhadas na semana atual, comparadas com a meta da semana
- * ([metaMs]: soma das jornadas do horário de trabalho, 42h no padrão).
+ * ([metaMs]: soma das jornadas do horário de trabalho, 42h no padrão), e a
+ * hora extra da semana ([horaExtraMs]: soma da hora extra de cada dia).
  */
 @Composable
-private fun CartaoSemana(inicio: LocalDate, fim: LocalDate, total: Duration, metaMs: Long, diasRegistrados: Int) {
+private fun CartaoSemana(
+    inicio: LocalDate,
+    fim: LocalDate,
+    total: Duration,
+    metaMs: Long,
+    horaExtraMs: Long,
+    diasRegistrados: Int
+) {
     val corSuave = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
-    val acimaDaMetaMs = total.toMillis() - metaMs
     val dias = when (diasRegistrados) {
         0 -> "Nenhum dia registrado ainda"
         1 -> "1 dia registrado"
         else -> "$diasRegistrados dias registrados"
     }
-    val resumo = if (acimaDaMetaMs > 0) {
-        "$dias • ${Duration.ofMillis(acimaDaMetaMs).formatar()} acima da meta"
+    val resumo = if (horaExtraMs > 0) {
+        "$dias • ${Duration.ofMillis(horaExtraMs).formatar()} de hora extra"
     } else {
         dias
     }
@@ -262,33 +314,42 @@ private fun CartaoSemana(inicio: LocalDate, fim: LocalDate, total: Duration, met
 }
 
 @Composable
-private fun CartaoDia(data: LocalDate, pontosDoDia: List<Ponto>) {
+private fun CartaoDia(data: LocalDate, pontosDoDia: List<Ponto>, aoExcluir: () -> Unit) {
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 4.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
-        Column(Modifier.padding(16.dp)) {
+        // Menos margem à direita e no topo: a lixeira já tem a área de toque dela.
+        Column(Modifier.padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 16.dp)) {
             Row(
                 Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
                     data.format(FormatoDataCurta).replaceFirstChar { it.uppercase(LocalePtBr) },
-                    fontWeight = FontWeight.SemiBold
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f)
                 )
                 Text(
                     totalTrabalhado(pontosDoDia).formatar(),
                     color = MaterialTheme.colorScheme.primary,
                     fontWeight = FontWeight.SemiBold
                 )
+                IconButton(onClick = aoExcluir) {
+                    Icon(
+                        Icons.Default.DeleteOutline,
+                        contentDescription = "Excluir os pontos do dia",
+                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
+                    )
+                }
             }
-            Spacer(Modifier.height(4.dp))
             Text(
                 pontosDoDia.joinToString("  •  ") { it.timestamp.paraHora() },
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                modifier = Modifier.padding(end = 12.dp)
             )
         }
     }
