@@ -7,11 +7,11 @@ Aplicativo Android para registro de ponto pessoal — rápido, sem propagandas e
 ## Funcionalidades
 
 ### Registro de ponto (aba Hoje)
-- **Painel do dia**: chip de situação com cor semântica (verde "Trabalhando desde 08:01", âmbar "Em intervalo", azul "Jornada concluída" — vale também para saída batida até **10 minutos antes** do fim da jornada do dia, dentro da tolerância; cinza "Hoje é folga" nos dias de folga do horário de trabalho; cinza "Dia encerrado às 15:45" quando os 4 pontos foram batidos com saída antes de completar a jornada) e três cartões de resumo — **Trabalhado**, **Restante** (ou **Hora extra**, quando passou da jornada do dia; na folga, tudo é hora extra) e **Fim previsto** — atualizados ao vivo.
+- **Painel do dia**: chip de situação com cor semântica (verde "Trabalhando desde 08:01", âmbar "Em intervalo", azul "Jornada concluída" — vale também para saída batida até **10 minutos antes** do fim da jornada do dia, dentro da tolerância; cinza "Hoje é folga" nos dias de folga do horário de trabalho; cinza "Dia encerrado às 15:45" quando os 4 pontos foram batidos com saída antes de completar a jornada) e três cartões de resumo — **Trabalhado**, **Restante** (ou **Hora extra**, a partir de **10 minutos além** da jornada do dia, contada inteira: num dia que termina 17:30, sair 17:39 não dá hora extra e sair 17:45 dá 15 min; na folga, tudo é hora extra) e **Fim previsto** — atualizados ao vivo.
 - **Registrar Ponto com um toque**: botão em destaque com ícone (que vira uma digital quando a biometria está ativa); grava exatamente a hora atual do celular.
 - **Confirmação por digital (opcional)**: com a opção ativa (aba Ajustes), o leitor de digital aparece na tela e o ponto só é gravado após reconhecer a digital. Se o aparelho não tiver biometria disponível, o registro é liberado normalmente.
 - **Bloqueio de retorno de intervalo**: o retorno do almoço exige no mínimo **1 hora e 1 minuto** de descanso (saiu 12:00 → só volta a partir de 13:01). Antes disso o registro é bloqueado, sem exceção — o app informa o horário liberado. O mínimo de 1h01 vale mesmo para quem configura intervalo de 1h15 ou 1h30 (menos de 1 hora de descanso gera problema trabalhista).
-- **Limite de 4 pontos por dia**: Entrada, Saída almoço, Retorno almoço e Saída — bater um 5º ponto é bloqueado. Saída registrada depois do horário previsto já conta como **hora extra** automaticamente, sem reabrir a previsão da jornada.
+- **Limite de 4 pontos por dia**: Entrada, Saída almoço, Retorno almoço e Saída — bater um 5º ponto é bloqueado. Saída registrada 10 minutos ou mais depois do horário previsto já conta como **hora extra** automaticamente, sem reabrir a previsão da jornada.
 - **Proteção contra toque duplo**: registros com menos de 1 minuto de diferença são bloqueados.
 - **Relógio ao vivo** com data por extenso em português.
 
@@ -39,8 +39,12 @@ Aplicativo Android para registro de ponto pessoal — rápido, sem propagandas e
 - **Horário de trabalho**: os 4 horários (Entrada, Saída almoço, Retorno almoço, Saída) de cada dia da semana, ou **folga**. Padrão: **segunda a quinta 07:45–12:00–13:15–17:30 (8h30)** e **sexta 07:45–12:00–13:15–17:00 (8h)**, sábado e domingo de folga — **42h por semana**. Toque num dia para alterar; "Restaurar padrão" desfaz a personalização. Define a jornada de cada dia (previsões, "Restante", "Hora extra", aviso de fim e meta da semana). Quem nunca personalizou segue o padrão do app — se ele mudar numa versão nova, todos que não personalizaram passam a usar o novo.
 - **Ajuste de intervalo**: escolha a duração do seu almoço — **1 hora** (retorno liberado a partir de 1h01), **1 hora e 15 minutos** (padrão, o almoço do horário padrão) ou **1 hora e 30 minutos** (nesses dois, pode voltar antes se quiser, nunca antes de 1h01). Quem já tinha escolhido uma opção antes da 1.12 mantém a sua. A opção muda as previsões da linha do tempo, o "Fim previsto" e os avisos "Hora de voltar!" e "Hora de ir embora!" — trocar no meio do dia realinha os lembretes na hora.
 - **Aparência**: tema claro, escuro ou seguir o sistema.
-- **Sobre**: versão/release instalada, desenvolvedores (Leonardo Scigliano e Eduardo Balistieri), jornada configurada (com a tolerância de saída) e atalho para o projeto no GitHub.
+- **Sobre**: versão instalada, desenvolvedores (Leonardo Scigliano e Eduardo Balistieri) e atalho para o projeto no GitHub.
 - **Histórico de erros**: todo travamento fica gravado no aparelho com **data e hora** (arquivo `historico-erros.txt` na área interna do app); a tela mostra os registros e permite compartilhá-los. Além disso, na abertura seguinte a um travamento o app exibe o relatório completo com botão de compartilhar.
+
+### Datas comemorativas
+- Na semana que antecede o **Natal** (18 a 25/12), o **Halloween** (24 a 31/10) e a **Páscoa** (do Domingo de Ramos ao Domingo de Páscoa, calculado a cada ano), o app ganha estilo próprio: cores da festa (vermelho e verde; abóbora e roxo; lilás e rosa — no tema claro e no escuro), emoji no título e na mensagem "Ponto registrado!", contagem regressiva abaixo do relógio ("🎄 Faltam 3 dias para o Natal", "🎅 Feliz Natal!" no dia) e emojis flutuando atrás da aba Hoje (neve caindo, morcegos e fantasmas subindo, ovos e flores caindo).
+- A animação não intercepta toques e some quando o Android está com "Remover animações" ligado. O verde de "trabalhando" e o vermelho de saída mantêm o significado em todas as festas.
 
 ### Geral
 - **Lembrete de fim do intervalo**: ao bater a saída para o almoço, o app agenda uma notificação no celular para 1 minuto antes do fim do intervalo configurado (1h, 1h15 ou 1h30) — "Hora de voltar!", informando o horário do retorno. Ajustes manuais do dia de hoje realinham o lembrete: lançar a saída para o almoço esquecida agenda o aviso, e apagar um 2º ponto batido por engano cancela o que tinha ficado.
@@ -55,6 +59,7 @@ Aplicativo Android para registro de ponto pessoal — rápido, sem propagandas e
 
 | Versão | Novidades |
 |---|---|
+| **1.13** | **Datas comemorativas**: cores, textos e animação próprios na semana do Natal, do Halloween e da Páscoa; **hora extra com tolerância** — só conta a partir de 10 minutos além da jornada do dia e, daí em diante, inteira (fim 17:30: sair 17:39 não dá hora extra, sair 17:45 dá 15 min); textos repetidos removidos (descrição das opções de intervalo, versão duplicada e "Jornada configurada" no Sobre, aviso de dia sem pontos na aba Hoje) e explicação da tolerância no cartão do horário de trabalho |
 | **1.12.1** | Aviso **"Já pode sair!"** 10 minutos antes do fim da jornada, quando a saída já conta como completa pela tolerância; o "Hora de ir embora!" continua no fim e substitui o aviso de quem não saiu. Corrige a saída antecipada (4º ponto antes de completar a jornada): o app tratava como intervalo — previa um retorno impossível, mostrava "Em intervalo" e mandava "Hora de ir embora!" para quem já tinha saído; agora o dia fica **encerrado**. O ajuste manual de hoje passa a realinhar também o "Hora de voltar!". Com o intervalo passando do configurado, a previsão de retorno e o "Fim previsto" andam com o relógio em vez de ficarem no passado |
 | **1.12** | **Horário de trabalho configurável** por dia da semana — padrão seg–qui 07:45–17:30 (8h30) e sex 07:45–17:00 (8h), 42h na semana — no lugar da jornada fixa de 8h48; renomeado de Easy Point para **Zé Point** (nome visível; repositório e identificador `com.pontozf` mantidos); opção de intervalo de **1h15**, agora o padrão; **tolerância de 10 minutos na saída** — saída batida até 10 min antes do fim da jornada conta como jornada completa; contagem de horas da **semana atual** no Histórico; Eduardo Balistieri nos desenvolvedores |
 | **1.11** | Corrige a linha do tempo esticando ao bater um 5º ponto após a saída: agora o dia é limitado a 4 pontos (Entrada, Saída almoço, Retorno almoço, Saída), e o cartão **Hora extra** mostra quanto passou das 8h48 |
@@ -148,5 +153,6 @@ app/src/main/java/com/pontozf/
     ├── TelaHistorico.kt     # Histórico por mês + exportação
     ├── TelaAjustes.kt       # Registro manual, biometria, horário de trabalho, intervalo e tema
     ├── Comum.kt             # Formatadores e cálculo de horas compartilhados
+    ├── Festas.kt            # Datas comemorativas: período, textos e animação
     └── theme/               # Cores azul/branco + tema escuro
 ```

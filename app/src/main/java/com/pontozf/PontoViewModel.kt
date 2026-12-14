@@ -223,8 +223,8 @@ class PontoViewModel(app: Application) : AndroidViewModel(app) {
      *   ou 1h30 — pode voltar antes, mas nunca antes de 1h01.
      * - Mais de 4 pontos no dia: bloqueado. Bater de novo depois da saída
      *   reabria a previsão da jornada como se fosse uma nova entrada,
-     *   esticando a linha do tempo. Saída batida depois do horário previsto
-     *   já conta como hora extra sozinha, pela diferença real entre os pontos.
+     *   esticando a linha do tempo. Saída batida 10 min ou mais depois do
+     *   horário previsto já conta como hora extra sozinha (ver horaExtra).
      *
      * Situações legítimas fora das regras (saída antecipada autorizada,
      * entrada esquecida etc.) são resolvidas pelo registro manual em Ajustes.

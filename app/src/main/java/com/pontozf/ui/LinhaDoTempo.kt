@@ -33,10 +33,11 @@ import com.pontozf.MAXIMO_PONTOS_DIA
 import com.pontozf.data.Ponto
 
 /**
- * Tolerância na saída: bater a saída até 10 minutos antes de completar a
- * jornada do dia ainda conta como jornada completa (sem previsões, chip
- * "Jornada concluída" e sem aviso de fim). As previsões continuam mirando a
- * jornada inteira.
+ * Tolerância de 10 minutos em torno do fim da jornada, nos dois sentidos:
+ * - Saída até 10 min antes de completar a jornada conta como jornada completa
+ *   (sem previsões, chip "Jornada concluída" e sem aviso de fim).
+ * - Hora extra só conta a partir de 10 min além da jornada ([horaExtra]).
+ * As previsões continuam mirando a jornada inteira.
  */
 internal const val TOLERANCIA_SAIDA_MS = 10 * 60 * 1000L
 
@@ -46,6 +47,19 @@ internal const val TOLERANCIA_SAIDA_MS = 10 * 60 * 1000L
  */
 internal fun jornadaCumprida(trabalhadoMs: Long, jornadaMs: Long): Boolean =
     trabalhadoMs >= jornadaMs - TOLERANCIA_SAIDA_MS
+
+/**
+ * Hora extra do dia: só conta quando o trabalhado passa da jornada em pelo
+ * menos 10 minutos (a tolerância de saída) e, daí em diante, conta inteira.
+ * Ex.: jornada 07:45–12:00–13:15–17:30 → saindo 17:39 não há hora extra;
+ * saindo 17:40, 10 min; saindo 17:45, 15 min. Na folga ([jornadaMs] 0) não
+ * há jornada a cumprir: todo o trabalhado é hora extra.
+ */
+internal fun horaExtra(trabalhadoMs: Long, jornadaMs: Long): Long {
+    if (jornadaMs == 0L) return trabalhadoMs
+    val excesso = trabalhadoMs - jornadaMs
+    return if (excesso >= TOLERANCIA_SAIDA_MS) excesso else 0L
+}
 
 internal sealed interface ItemLinha {
     data class Registro(val ponto: Ponto, val entrada: Boolean, val destaque: Boolean) : ItemLinha

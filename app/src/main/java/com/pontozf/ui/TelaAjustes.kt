@@ -30,7 +30,6 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Restaurant
-import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Work
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
@@ -74,7 +73,6 @@ import com.pontozf.INTERVALO_1H_MIN
 import com.pontozf.Tema
 import com.pontozf.data.Ponto
 import com.pontozf.rotuloDuracao
-import com.pontozf.rotuloIntervalo
 import java.io.File
 import java.time.DayOfWeek
 import java.time.Instant
@@ -198,6 +196,13 @@ fun ConteudoAjustes(
                         }
                     )
                 }
+                Text(
+                    "Tolerância de 10 min: saindo até 10 min antes do fim, a jornada conta " +
+                        "como completa; a hora extra só conta a partir de 10 min depois do fim.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                )
                 if (horarioPersonalizado) {
                     TextButton(
                         onClick = { confirmarRestaurar = true },
@@ -225,7 +230,8 @@ fun ConteudoAjustes(
                     Column {
                         Text("Ajuste de intervalo", fontWeight = FontWeight.SemiBold)
                         Text(
-                            "Duração do seu intervalo de almoço",
+                            "Duração do seu almoço. Em qualquer opção, o retorno é liberado " +
+                                "a partir de 1h01 de intervalo.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
                         )
@@ -233,20 +239,17 @@ fun ConteudoAjustes(
                 }
                 OpcaoIntervalo(
                     rotulo = "1 hora",
-                    descricao = "Retorno liberado a partir de 1h01 de intervalo",
                     selecionado = intervaloMinutos != INTERVALO_1H15_MIN &&
                         intervaloMinutos != INTERVALO_1H30_MIN,
                     aoSelecionar = { aoDefinirIntervalo(INTERVALO_1H_MIN) }
                 )
                 OpcaoIntervalo(
                     rotulo = "1 hora e 15 minutos",
-                    descricao = "Pode voltar antes se quiser, nunca antes de 1h01",
                     selecionado = intervaloMinutos == INTERVALO_1H15_MIN,
                     aoSelecionar = { aoDefinirIntervalo(INTERVALO_1H15_MIN) }
                 )
                 OpcaoIntervalo(
                     rotulo = "1 hora e 30 minutos",
-                    descricao = "Pode voltar antes se quiser, nunca antes de 1h01",
                     selecionado = intervaloMinutos == INTERVALO_1H30_MIN,
                     aoSelecionar = { aoDefinirIntervalo(INTERVALO_1H30_MIN) }
                 )
@@ -324,22 +327,12 @@ fun ConteudoAjustes(
                 LinhaSobre(
                     icone = Icons.Default.Info,
                     titulo = "Zé Point",
-                    detalhe = "Versão ${BuildConfig.VERSION_NAME} (release v${BuildConfig.VERSION_NAME})"
+                    detalhe = "Versão ${BuildConfig.VERSION_NAME}"
                 )
                 LinhaSobre(
                     icone = Icons.Default.Person,
                     titulo = "Desenvolvedores",
                     detalhe = "Leonardo Scigliano e Eduardo Balistieri"
-                )
-                LinhaSobre(
-                    icone = Icons.Default.Schedule,
-                    titulo = "Jornada configurada",
-                    detalhe = "${rotuloDuracao(horario.metaSemanalMs)} por semana • " +
-                        (if (intervaloMinutos > INTERVALO_1H_MIN) {
-                            "intervalo de ${rotuloIntervalo(intervaloMinutos)} (mínimo de 1h01)"
-                        } else {
-                            "intervalo mínimo de 1h01"
-                        }) + "\nTolerância de 10 min na saída"
                 )
                 LinhaSobre(
                     icone = Icons.Default.Code,
@@ -762,11 +755,10 @@ private fun LinhaSobre(
     }
 }
 
-/** Linha de opção do intervalo: rótulo + explicação e botão de rádio. */
+/** Linha de opção do intervalo: rótulo e botão de rádio. */
 @Composable
 private fun OpcaoIntervalo(
     rotulo: String,
-    descricao: String,
     selecionado: Boolean,
     aoSelecionar: () -> Unit
 ) {
@@ -777,14 +769,7 @@ private fun OpcaoIntervalo(
             .padding(horizontal = 16.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(Modifier.weight(1f)) {
-            Text(rotulo, fontWeight = FontWeight.SemiBold)
-            Text(
-                descricao,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
-            )
-        }
+        Text(rotulo, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
         RadioButton(selected = selecionado, onClick = aoSelecionar)
     }
 }

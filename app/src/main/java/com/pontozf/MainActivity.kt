@@ -26,6 +26,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -36,7 +37,9 @@ import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.pontozf.ui.Festa
 import com.pontozf.ui.TelaPrincipal
+import com.pontozf.ui.rememberDataDeHoje
 import com.pontozf.ui.theme.PontoZFTheme
 import java.io.File
 
@@ -76,7 +79,10 @@ class MainActivity : FragmentActivity() {
                 Tema.CLARO -> false
                 Tema.ESCURO -> true
             }
-            PontoZFTheme(temaEscuro = temaEscuro) {
+            // Semana do Natal, Halloween ou Páscoa: cores, textos e animação da festa.
+            val hoje by rememberDataDeHoje()
+            val festa = remember(hoje) { Festa.doDia(hoje) }
+            PontoZFTheme(temaEscuro = temaEscuro, festa = festa) {
                 TelaPrincipal(vm, autenticarBiometria = ::autenticar)
             }
         }

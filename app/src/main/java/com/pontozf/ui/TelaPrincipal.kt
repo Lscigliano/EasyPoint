@@ -69,6 +69,7 @@ import com.pontozf.MAXIMO_PONTOS_DIA
 import com.pontozf.PontoViewModel
 import com.pontozf.ResultadoRegistro
 import com.pontozf.data.Ponto
+import com.pontozf.ui.theme.LocalFesta
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.time.LocalDate
@@ -98,13 +99,16 @@ fun TelaPrincipal(
     val escopo = rememberCoroutineScope()
 
     var abaAtual by remember { mutableStateOf(Aba.HOJE) }
+    // Semana do Natal, Halloween ou Páscoa: emoji da festa no título e nas mensagens.
+    val festa = LocalFesta.current
+    val emojiFesta = festa?.let { " ${it.emoji}" } ?: ""
     var bloqueio by remember { mutableStateOf<ResultadoRegistro?>(null) }
 
     fun registrar() {
         viewModel.registrar { resultado ->
             when (resultado) {
                 is ResultadoRegistro.Sucesso -> escopo.launch {
-                    snackbarHostState.showSnackbar("Ponto registrado!")
+                    snackbarHostState.showSnackbar("Ponto registrado!$emojiFesta")
                 }
                 is ResultadoRegistro.ToqueDuplo -> escopo.launch {
                     snackbarHostState.showSnackbar("Ponto já registrado há menos de 1 minuto.")
@@ -134,7 +138,7 @@ fun TelaPrincipal(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
-                title = { Text("Zé Point", fontWeight = FontWeight.Bold) },
+                title = { Text("Zé Point$emojiFesta", fontWeight = FontWeight.Bold) },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.primary,
                     titleContentColor = MaterialTheme.colorScheme.onPrimary
@@ -247,8 +251,8 @@ fun TelaPrincipal(
             is ResultadoRegistro.LimiteDiarioAtingido ->
                 "Limite de pontos atingido" to
                     "Você já registrou os 4 pontos de hoje (Entrada, Saída almoço, " +
-                    "Retorno almoço e Saída). Se saiu depois do horário previsto, " +
-                    "a diferença já conta como hora extra automaticamente. Para " +
+                    "Retorno almoço e Saída). Se saiu 10 minutos ou mais depois do " +
+                    "horário previsto, a diferença já conta como hora extra. Para " +
                     "corrigir um horário, use Ajustes → \"Ajustar pontos do dia\"."
             else -> return@let
         }
@@ -294,109 +298,115 @@ private fun ConteudoHoje(
     // Saída batida dentro da tolerância de 10 min: dia fechado, nada restante.
     val concluida = pontosHoje.size % 2 == 0 && jornadaCumprida(trabalhado.toMillis(), jornadaMs)
     val restanteMs = if (concluida) 0L else (jornadaMs - trabalhado.toMillis()).coerceAtLeast(0)
-    val horaExtraMs = (trabalhado.toMillis() - jornadaMs).coerceAtLeast(0)
+    // Hora extra só a partir de 10 min além da jornada (e aí conta inteira).
+    val horaExtraMs = horaExtra(trabalhado.toMillis(), jornadaMs)
     val fimPrevisto = previsaoFimDaJornada(pontosHoje, intervaloMinutos * 60_000L, horarioHoje, agora)
 
-    LazyColumn(
-        modifier = modifier.fillMaxSize(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        contentPadding = PaddingValues(16.dp)
-    ) {
-        item { Relogio() }
+    val festa = LocalFesta.current
+    Box(modifier.fillMaxSize()) {
+        // Semana de festa: emojis flutuando atrás do conteúdo.
+        festa?.let { ParticulasFestivas(it, Modifier.matchParentSize()) }
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            contentPadding = PaddingValues(16.dp)
+        ) {
+            item { Relogio() }
 
-        item {
-            Spacer(Modifier.height(12.dp))
-            ChipEstado(pontosHoje = pontosHoje, trabalhado = trabalhado, jornadaMs = jornadaMs, folga = horarioHoje == null)
-        }
-
-        item {
-            Button(
-                onClick = aoRegistrar,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 16.dp)
-                    .height(64.dp),
-                shape = RoundedCornerShape(20.dp),
-                elevation = ButtonDefaults.buttonElevation(
-                    defaultElevation = 3.dp,
-                    pressedElevation = 8.dp
-                ),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary
-                )
-            ) {
-                Icon(
-                    imageVector = if (biometriaAtiva) Icons.Default.Fingerprint else Icons.Default.TouchApp,
-                    contentDescription = null
-                )
-                Spacer(Modifier.width(12.dp))
-                Text("REGISTRAR PONTO", fontSize = 18.sp, fontWeight = FontWeight.Bold)
-            }
-        }
-
-        item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                TileResumo("Trabalhado", trabalhado.formatar())
-                if (horaExtraMs > 0) {
-                    TileResumo("Hora extra", java.time.Duration.ofMillis(horaExtraMs).formatar())
-                } else {
-                    TileResumo("Restante", java.time.Duration.ofMillis(restanteMs).formatar())
-                }
-                TileResumo("Fim previsto", fimPrevisto?.paraHora() ?: "—")
-            }
-        }
-
-        item {
-            Text(
-                "LINHA DO TEMPO",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 8.dp),
-                fontWeight = FontWeight.SemiBold
-            )
-        }
-
-        if (pontosHoje.isEmpty()) {
             item {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                Spacer(Modifier.height(12.dp))
+                ChipEstado(pontosHoje = pontosHoje, trabalhado = trabalhado, jornadaMs = jornadaMs, folga = horarioHoje == null)
+            }
+
+            item {
+                Button(
+                    onClick = aoRegistrar,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 16.dp)
+                        .height(64.dp),
+                    shape = RoundedCornerShape(20.dp),
+                    elevation = ButtonDefaults.buttonElevation(
+                        defaultElevation = 3.dp,
+                        pressedElevation = 8.dp
+                    ),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    )
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
+                    Icon(
+                        imageVector = if (biometriaAtiva) Icons.Default.Fingerprint else Icons.Default.TouchApp,
+                        contentDescription = null
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Text("REGISTRAR PONTO", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    TileResumo("Trabalhado", trabalhado.formatar())
+                    if (horaExtraMs > 0) {
+                        TileResumo("Hora extra", java.time.Duration.ofMillis(horaExtraMs).formatar())
+                    } else {
+                        TileResumo("Restante", java.time.Duration.ofMillis(restanteMs).formatar())
+                    }
+                    TileResumo("Fim previsto", fimPrevisto?.paraHora() ?: "—")
+                }
+            }
+
+            item {
+                Text(
+                    "LINHA DO TEMPO",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 8.dp),
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+
+            if (pontosHoje.isEmpty()) {
+                item {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                     ) {
-                        Icon(
-                            Icons.Default.HourglassEmpty,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f)
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            "Nenhum ponto registrado hoje.",
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
-                        )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Icon(
+                                Icons.Default.HourglassEmpty,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f)
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                "Os pontos batidos hoje aparecem aqui.",
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                            )
+                        }
                     }
                 }
-            }
-        } else {
-            item {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                ) {
-                    Box(Modifier.padding(horizontal = 8.dp, vertical = 12.dp)) {
-                        LinhaDoTempoDia(itens = montarLinhaDoTempo(pontosHoje, intervaloMinutos * 60_000L, horarioHoje, agora))
+            } else {
+                item {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                    ) {
+                        Box(Modifier.padding(horizontal = 8.dp, vertical = 12.dp)) {
+                            LinhaDoTempoDia(itens = montarLinhaDoTempo(pontosHoje, intervaloMinutos * 60_000L, horarioHoje, agora))
+                        }
                     }
                 }
             }
@@ -501,5 +511,16 @@ private fun Relogio() {
             color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f),
             textAlign = TextAlign.Center
         )
+        // Semana de festa: contagem regressiva ("🎄 Faltam 3 dias para o Natal").
+        LocalFesta.current?.mensagem(agora.toLocalDate())?.let { mensagem ->
+            Spacer(Modifier.height(4.dp))
+            Text(
+                mensagem,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary,
+                textAlign = TextAlign.Center
+            )
+        }
     }
 }
